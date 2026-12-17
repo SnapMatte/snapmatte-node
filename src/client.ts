@@ -162,16 +162,51 @@ async function buildBody(
   if (isPlainObject(image) && "url" in image) {
     form.append("image_url", image.url);
   } else {
-    form.append("image_file", toBlob(image));
+    const { blob, filename } = toBlob(image);
+    // A filename and an image Content-Type are required: the server derives the
+    // upload's mime from the part, and the provider rejects a non-image mime.
+    form.append("image_file", blob, filename);
   }
   // Let fetch set the multipart boundary; do not set Content-Type here.
   return { body: form };
 }
 
-function toBlob(image: Uint8Array | ArrayBuffer | Blob): Blob {
-  if (image instanceof Blob) return image;
+const MIME_EXT: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+function toBlob(
+  image: Uint8Array | ArrayBuffer | Blob,
+): { blob: Blob; filename: string } {
+  if (image instanceof Blob) {
+    const type = image.type || "image/jpeg";
+    return { blob: image, filename: "image." + (MIME_EXT[type] ?? "jpg") };
+  }
   const view = image instanceof Uint8Array ? image : new Uint8Array(image);
-  return new Blob([view as BlobPart]);
+  const mime = sniffMime(view);
+  return {
+    blob: new Blob([view as BlobPart], { type: mime }),
+    filename: "image." + (MIME_EXT[mime] ?? "jpg"),
+  };
+}
+
+/** Detect an image mime from magic bytes, defaulting to image/jpeg. */
+function sniffMime(b: Uint8Array): string {
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)
+    return "image/png";
+  if (
+    b.length >= 12 &&
+    b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+    b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
+  )
+    return "image/webp";
+  if (b.length >= 4 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38)
+    return "image/gif";
+  return "image/jpeg";
 }
 
 function isPlainObject(
